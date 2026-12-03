@@ -1,7 +1,4 @@
 [test]
-# Test configuration for Bun
+# Generates data/generated/* if it is missing or stale.
+preload = ["./tests/setup.ts"]
 timeout = 30000
-coverage = false
-
-[test.env]
-NODE_ENV = "test"

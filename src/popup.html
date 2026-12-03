@@ -104,8 +104,7 @@
         font-weight: 500;
       }
 
-      #transliterationEngineSelect,
-      #languageModeSelect {
+      .select-group select {
         width: 100%;
         padding: 6px 8px;
         border-radius: 4px;
@@ -243,14 +242,19 @@
         margin-top: 8px;
       }
 
-      #saveButton {
+      #grantAccessButton {
         background: linear-gradient(90deg, #4caf50 60%, #43a047 100%);
         color: white;
-        flex: 1;
+        width: 100%;
+        margin-bottom: 8px;
       }
 
-      #saveButton:hover {
+      #grantAccessButton:hover {
         background: linear-gradient(90deg, #43a047 60%, #388e3c 100%);
+      }
+
+      [hidden] {
+        display: none !important;
       }
 
       #resetDefaultsButton {
@@ -286,7 +290,10 @@
   </head>
   <body>
     <h2>Shavian Transliteration</h2>
-    
+
+    <!-- Shown when the browser has not granted access to websites (Firefox) -->
+    <button id="grantAccessButton" hidden>Allow access to websites</button>
+
     <!-- Main transliteration toggle -->
     <div class="main-toggle">
       <span class="toggle-label">Enable Transliteration</span>
@@ -307,20 +314,28 @@
 
     <!-- Engine selection -->
     <div class="select-group">
-      <label class="select-label">Engine:</label>
+      <label class="select-label" for="transliterationEngineSelect">Engine:</label>
       <select id="transliterationEngineSelect">
-        <option value="readlexicon">Shavian (Readlexicon)</option>
-        <option value="english-to-ipa">IPA (International Phonetic Alphabet)</option>
-        <option value="coming-soon" disabled>More coming soon...</option>
+        <option value="shavian">Shavian (Read Lexicon)</option>
+        <option value="ipa">IPA (International Phonetic Alphabet)</option>
+      </select>
+    </div>
+
+    <!-- Accent used for Shavian spellings -->
+    <div class="select-group">
+      <label class="select-label" for="dialectSelect">Accent:</label>
+      <select id="dialectSelect">
+        <option value="rrp">British (RRP)</option>
+        <option value="genam">American (General American)</option>
       </select>
     </div>
 
     <!-- Language detection mode -->
     <div class="select-group">
-      <label class="select-label">Language Detection:</label>
+      <label class="select-label" for="languageModeSelect">Language Detection:</label>
       <select id="languageModeSelect">
         <option value="htmlLang">HTML lang attribute</option>
-        <option value="i18nPageText">Chrome i18n detection</option>
+        <option value="pageText">Detect from page text</option>
       </select>
     </div>
 
@@ -344,7 +359,6 @@
 
     <!-- Bottom buttons -->
     <div class="bottom-buttons">
-      <button id="saveButton">Save</button>
       <button id="resetDefaultsButton">Reset</button>
     </div>
 
