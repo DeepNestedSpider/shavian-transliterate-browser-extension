@@ -1,66 +1,22 @@
-# dependencies (bun install)
+# dependencies
 node_modules
 
-# output
-out
+# build output
 dist
-*.tgz
-
-# code coverage
-coverage
-*.lcov
-
-# logs
-logs
-_.log
-report.[0-9]_.[0-9]_.[0-9]_.[0-9]_.json
-
-# dotenv environment variable files
-.env
-.env.development.local
-.env.test.local
-.env.production.local
-.env.local
-
-# caches
-.eslintcache
-.cache
-*.tsbuildinfo
-
-# IntelliJ based IDEs
-.idea
-
-# Finder (MacOS) folder config
-.DS_Store
-
-# Other
-readlexicon-dictionaries
-
-# Temporary files
-temp/
-*.tmp
-temp_*
-*.backup
-*_backup
-*_new.*
-
-# Generated/compiled files
-*.js.map
-*.d.ts.map
-
-# Releases and builds
 releases
-shavian-transliterate-browser-extension
+data/generated
 
-# Test files and temporary scripts
-test-*.js
-test-*.ts
-demo_*.js
-debug-*.js
+# logs and caches
+*.log
+.eslintcache
+*.tsbuildinfo
+coverage
 
-# macOS
+# environment
+.env
+.env.*
+
+# editors and OS
+.idea
+.vscode
 .DS_Store
-
-# Package manager lock files (keep bun.lock, ignore others)
-package-lock.json
-yarn.lock

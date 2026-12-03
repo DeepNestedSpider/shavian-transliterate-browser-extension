@@ -1,38 +1,38 @@
 {
-  "name": "shavianize-browser-extension",
-  "module": "index.ts",
+  "name": "shavian-transliterate-browser-extension",
   "type": "module",
   "private": true,
   "scripts": {
-    "build:dist": "bun run scripts/build.ts",
-    "increment-version": "bun run scripts/version.ts",
+    "generate": "bun scripts/generate-dictionary.ts --force",
+    "build": "bun scripts/build.ts",
+    "build:chrome": "bun scripts/build.ts --target=chrome",
+    "build:firefox": "bun scripts/build.ts --target=firefox",
+    "package": "bun scripts/build.ts --zip",
     "test": "bun test",
-    "test:all": "bun test",
     "test:watch": "bun test --watch",
-    "test:coverage": "bun test --coverage",
-    "test:verbose": "bun test --verbose",
-    "clean": "rm -rf dist/ temp/ *.tmp temp_* *_backup *.backup",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "lint": "eslint . --ext .ts,.js",
-    "lint:fix": "eslint . --ext .ts,.js --fix",
-    "code-quality": "bun run format:check && bun run lint"
+    "check": "bun run typecheck && bun run lint && bun run format:check && bun test",
+    "version:bump": "bun scripts/version.ts",
+    "release": "./scripts/release.sh",
+    "clean": "rm -rf dist releases data/generated"
   },
   "devDependencies": {
     "@eslint/js": "^9.27.0",
     "@types/bun": "latest",
     "@types/chrome": "^0.0.323",
-    "@types/node": "^20.0.0",
     "@typescript-eslint/eslint-plugin": "^8.32.1",
     "@typescript-eslint/parser": "^8.32.1",
     "eslint": "^9.27.0",
-    "prettier": "^3.5.3"
-  },
-  "peerDependencies": {
+    "fflate": "^0.8.3",
+    "happy-dom": "^21.0.4",
+    "prettier": "^3.5.3",
     "typescript": "^5.8.3"
   },
   "dependencies": {
-    "compromise": "^14.14.4",
-    "wordpos": "^2.1.0"
+    "compromise": "^14.14.4"
   }
 }

@@ -1,336 +1,156 @@
 /**
- * This script manages the user interface for the extension's popup.
- * It allows users to select their preferred language detection mode
- * and toggle Shavian transliteration, saving these settings using chrome.storage.sync.
+ * Popup: edits the settings and acts on the current tab.
  */
+import { ext } from './browser';
+import {
+  DEFAULT_SETTINGS,
+  loadSettings,
+  resetSettings,
+  saveSettings,
+  type Settings,
+} from './settings';
 
-/**
- * Enum for different language checking modes.
- * Must match the LanguageCheckMode enum in languageDetector.ts.
- */
-enum LanguageCheckMode {
-  HtmlLang = 'htmlLang',
-  I18nPageText = 'i18nPageText',
+const ALL_SITES: chrome.permissions.Permissions = { origins: ['<all_urls>'] };
+
+function element<T extends HTMLElement>(id: string): T {
+  const el = document.getElementById(id);
+  if (!el) throw new Error(`Missing element #${id}`);
+  return el as T;
 }
 
-/**
- * Enum for transliteration engine types.
- */
-enum TransliterationEngine {
-  Readlexicon = 'readlexicon',
-  EnglishToIPA = 'english-to-ipa',
-}
-
-/**
- * Interface for popup settings
- */
-interface PopupSettings {
-  languageCheckMode: LanguageCheckMode;
-  transliterationEnabled: boolean;
-  transliterationEngine: TransliterationEngine;
-  reverseMode: boolean;
-}
-
-/**
- * Default settings for the extension
- */
-const DEFAULT_SETTINGS: PopupSettings = {
-  languageCheckMode: LanguageCheckMode.HtmlLang,
-  transliterationEnabled: true,
-  transliterationEngine: TransliterationEngine.Readlexicon,
-  reverseMode: false,
+const ui = {
+  enabled: element<HTMLInputElement>('transliterationToggle'),
+  perSite: element<HTMLInputElement>('perSiteToggle'),
+  engine: element<HTMLSelectElement>('transliterationEngineSelect'),
+  dialect: element<HTMLSelectElement>('dialectSelect'),
+  languageMode: element<HTMLSelectElement>('languageModeSelect'),
+  reverse: element<HTMLInputElement>('reverseToggle'),
+  direction: element<HTMLSpanElement>('directionLabel'),
+  grantAccess: element<HTMLButtonElement>('grantAccessButton'),
+  refresh: element<HTMLButtonElement>('refreshButton'),
+  force: element<HTMLButtonElement>('forceTransliterationButton'),
+  reset: element<HTMLButtonElement>('resetDefaultsButton'),
+  status: element<HTMLParagraphElement>('statusMessage'),
 };
 
-/**
- * Class responsible for managing popup settings and UI interactions
- */
-class PopupManager {
-  private languageModeSelect: HTMLSelectElement;
-  private saveButton: HTMLButtonElement;
-  private statusMessage: HTMLParagraphElement;
-  private transliterationToggle: HTMLInputElement;
-  private forceTransliterationButton: HTMLButtonElement;
-  private transliterationEngineSelect: HTMLSelectElement;
-  private refreshButton: HTMLButtonElement;
-  private resetDefaultsButton: HTMLButtonElement;
-  private reverseToggle: HTMLInputElement;
-  private directionLabel: HTMLSpanElement;
-  private perSiteToggle: HTMLInputElement;
-  private currentDomain: string | null = null;
+let settings: Settings = DEFAULT_SETTINGS;
+let hostname: string | null = null;
 
-  constructor() {
-    // Initialize DOM element references
-    this.languageModeSelect = this.getElement('languageModeSelect') as HTMLSelectElement;
-    this.saveButton = this.getElement('saveButton') as HTMLButtonElement;
-    this.statusMessage = this.getElement('statusMessage') as HTMLParagraphElement;
-    this.transliterationToggle = this.getElement('transliterationToggle') as HTMLInputElement;
-    this.forceTransliterationButton = this.getElement(
-      'forceTransliterationButton'
-    ) as HTMLButtonElement;
-    this.transliterationEngineSelect = this.getElement(
-      'transliterationEngineSelect'
-    ) as HTMLSelectElement;
-    this.refreshButton = this.getElement('refreshButton') as HTMLButtonElement;
-    this.resetDefaultsButton = this.getElement('resetDefaultsButton') as HTMLButtonElement;
-    this.reverseToggle = this.getElement('reverseToggle') as HTMLInputElement;
-    this.directionLabel = this.getElement('directionLabel') as HTMLSpanElement;
-    this.perSiteToggle = this.getElement('perSiteToggle') as HTMLInputElement;
+function showStatus(message: string, type: 'success' | 'error' = 'success'): void {
+  ui.status.textContent = message;
+  ui.status.className = `status-message ${type}`;
+  setTimeout(() => {
+    ui.status.textContent = '';
+    ui.status.className = 'status-message';
+  }, 3000);
+}
 
-    this.setupEventListeners();
-    this.initPerSite();
-  }
+function render(): void {
+  ui.enabled.checked = settings.transliterationEnabled;
+  ui.perSite.checked = hostname ? settings.perSiteSettings[hostname] !== false : true;
+  ui.perSite.disabled = !hostname;
+  ui.engine.value = settings.engine;
+  ui.dialect.value = settings.dialect;
+  ui.dialect.disabled = settings.engine !== 'shavian' && !settings.reverseMode;
+  ui.languageMode.value = settings.languageCheckMode;
+  ui.reverse.checked = settings.reverseMode;
+  ui.direction.textContent = settings.reverseMode ? 'Shaw → EN' : 'EN → Shaw';
+}
 
-  /**
-   * Helper method to get DOM elements with error handling
-   */
-  private getElement(id: string): HTMLElement {
-    const element = document.getElementById(id);
-    if (!element) {
-      throw new Error(`Element with ID '${id}' not found`);
-    }
-    return element;
-  }
+async function activeTab(): Promise<chrome.tabs.Tab | undefined> {
+  const [tab] = await ext.tabs.query({ active: true, currentWindow: true });
+  return tab;
+}
 
-  /**
-   * Sets up all event listeners for the popup
-   */
-  private setupEventListeners(): void {
-    // Load settings when popup opens
-    document.addEventListener('DOMContentLoaded', () => this.loadSettings());
+async function reloadTab(): Promise<void> {
+  const tab = await activeTab();
+  if (tab?.id !== undefined) await ext.tabs.reload(tab.id);
+}
 
-    // Save settings
-    this.saveButton.addEventListener('click', () => this.saveSettings(false));
-    this.transliterationToggle.addEventListener('change', () => this.saveSettings(true));
-    this.reverseToggle.addEventListener('change', () => this.updateDirectionLabel());
-    this.reverseToggle.addEventListener('change', () => this.saveReverseMode());
-
-    // Engine and mode changes
-    this.transliterationEngineSelect.addEventListener('change', () => this.saveEngineSettings());
-    this.languageModeSelect.addEventListener('change', () => this.saveLanguageModeSettings());
-
-    // Action buttons
-    this.forceTransliterationButton.addEventListener('click', () => this.forceTransliteration());
-    this.refreshButton.addEventListener('click', () => this.refreshPage());
-    this.resetDefaultsButton.addEventListener('click', () => this.resetToDefaults());
-  }
-
-  private async initPerSite() {
-    // Get current tab's domain
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    if (!tab?.url) return;
-    try {
-      const url = new URL(tab.url);
-      this.currentDomain = url.hostname;
-      await this.loadPerSiteSetting();
-    } catch (e) {
-      this.currentDomain = null;
-    }
-  }
-
-  private async loadPerSiteSetting() {
-    if (!this.currentDomain) return;
-    const data = await chrome.storage.sync.get(['perSiteSettings']);
-    const perSiteSettings = data.perSiteSettings || {};
-    const enabled = perSiteSettings[this.currentDomain];
-    this.perSiteToggle.checked = enabled !== false; // default to true
-    this.perSiteToggle.disabled = false;
-    this.perSiteToggle.addEventListener('change', () => this.savePerSiteSetting());
-  }
-
-  private async savePerSiteSetting() {
-    if (!this.currentDomain) return;
-    const data = await chrome.storage.sync.get(['perSiteSettings']);
-    const perSiteSettings = data.perSiteSettings || {};
-    perSiteSettings[this.currentDomain] = this.perSiteToggle.checked;
-    await chrome.storage.sync.set({ perSiteSettings });
-    this.showStatusMessage('Per-site setting saved!', 'success');
-  }
-
-  /**
-   * Loads current settings from Chrome storage and updates UI
-   */
-  async loadSettings(): Promise<void> {
-    try {
-      const settings = await chrome.storage.sync.get([
-        'languageCheckMode',
-        'transliterationEnabled',
-        'transliterationEngine',
-        'reverseMode',
-      ]);
-
-      // Update UI with loaded settings or defaults
-      this.languageModeSelect.value =
-        settings.languageCheckMode || DEFAULT_SETTINGS.languageCheckMode;
-      this.transliterationToggle.checked = settings.transliterationEnabled !== false;
-      this.transliterationEngineSelect.value =
-        settings.transliterationEngine || DEFAULT_SETTINGS.transliterationEngine;
-      this.reverseToggle.checked = settings.reverseMode || DEFAULT_SETTINGS.reverseMode;
-      this.updateDirectionLabel();
-
-    } catch (error) {
-      console.error('Error loading settings:', error);
-      this.showStatusMessage('Error loading settings.', 'error');
-    }
-  }
-
-  /**
-   * Saves language mode and transliteration toggle settings
-   */
-  async saveSettings(reloadPage: boolean = false): Promise<void> {
-    try {
-      const settings = {
-        languageCheckMode: this.languageModeSelect.value as LanguageCheckMode,
-        transliterationEnabled: this.transliterationToggle.checked,
-      };
-
-      await chrome.storage.sync.set(settings);
-      this.showStatusMessage('Settings saved successfully!', 'success');
-
-      if (reloadPage) {
-        await this.refreshPage();
-      }
-    } catch (error) {
-      console.error('Error saving settings:', error);
-      this.showStatusMessage('Error saving settings.', 'error');
-    }
-  }
-
-  /**
-   * Saves transliteration engine setting
-   */
-  async saveEngineSettings(): Promise<void> {
-    try {
-      await chrome.storage.sync.set({
-        transliterationEngine: this.transliterationEngineSelect.value,
-      });
-      this.showStatusMessage('Engine setting saved!', 'success');
-    } catch (error) {
-      console.error('Error saving engine setting:', error);
-      this.showStatusMessage('Error saving engine setting.', 'error');
-    }
-  }
-
-  /**
-   * Saves language mode setting
-   */
-  async saveLanguageModeSettings(): Promise<void> {
-    try {
-      await chrome.storage.sync.set({
-        languageCheckMode: this.languageModeSelect.value,
-      });
-      this.showStatusMessage('Language mode saved!', 'success');
-    } catch (error) {
-      console.error('Error saving language mode:', error);
-      this.showStatusMessage('Error saving language mode.', 'error');
-    }
-  }
-
-  /**
-   * Forces transliteration on the current active tab
-   */
-  async forceTransliteration(): Promise<void> {
-    try {
-      const [tab] = await chrome.tabs.query({
-        active: true,
-        currentWindow: true,
-      });
-
-      if (tab?.id) {
-        await chrome.tabs.sendMessage(tab.id, {
-          action: 'forceTransliteration',
-        });
-        this.showStatusMessage('Forcing transliteration on current page...', 'success');
-      } else {
-        this.showStatusMessage('No active tab found.', 'error');
-      }
-    } catch (error) {
-      console.error('Error forcing transliteration:', error);
-      this.showStatusMessage('Error forcing transliteration.', 'error');
-    }
-  }
-
-  /**
-   * Refreshes the current active tab
-   */
-  async refreshPage(): Promise<void> {
-    try {
-      const [tab] = await chrome.tabs.query({
-        active: true,
-        currentWindow: true,
-      });
-
-      if (tab?.id !== undefined) {
-        await chrome.tabs.reload(tab.id);
-        this.showStatusMessage('Page refreshed!', 'success');
-      } else {
-        this.showStatusMessage('No active tab found.', 'error');
-      }
-    } catch (error) {
-      console.error('Error refreshing page:', error);
-      this.showStatusMessage('Error refreshing page.', 'error');
-    }
-  }
-
-  /**
-   * Resets all settings to default values
-   */
-  async resetToDefaults(): Promise<void> {
-    try {
-      await chrome.storage.sync.set(DEFAULT_SETTINGS);
-
-      // Update UI to reflect defaults
-      this.transliterationToggle.checked = DEFAULT_SETTINGS.transliterationEnabled;
-      this.transliterationEngineSelect.value = DEFAULT_SETTINGS.transliterationEngine;
-      this.languageModeSelect.value = DEFAULT_SETTINGS.languageCheckMode;
-      this.reverseToggle.checked = DEFAULT_SETTINGS.reverseMode;
-      this.updateDirectionLabel();
-
-      this.showStatusMessage('Settings reset to default.', 'success');
-    } catch (error) {
-      console.error('Error resetting settings:', error);
-      this.showStatusMessage('Error resetting settings.', 'error');
-    }
-  }
-
-  /**
-   * Displays a status message to the user
-   */
-  private showStatusMessage(message: string, type: 'success' | 'error'): void {
-    this.statusMessage.textContent = message;
-    this.statusMessage.style.color = type === 'success' ? '#27ae60' : '#e74c3c';
-    this.statusMessage.className = type;
-
-    // Clear message after 3 seconds
-    setTimeout(() => {
-      this.statusMessage.textContent = '';
-      this.statusMessage.className = '';
-    }, 3000);
-  }
-
-  /**
-   * Updates the direction label based on reverse toggle state
-   */
-  private updateDirectionLabel(): void {
-    this.directionLabel.textContent = this.reverseToggle.checked
-      ? 'Shaw → EN'
-      : 'EN → Shaw';
-  }
-
-  /**
-   * Saves reverse mode setting
-   */
-  async saveReverseMode(): Promise<void> {
-    try {
-      await chrome.storage.sync.set({
-        reverseMode: this.reverseToggle.checked,
-      });
-      this.showStatusMessage('Direction setting saved!', 'success');
-    } catch (error) {
-      console.error('Error saving reverse mode:', error);
-      this.showStatusMessage('Error saving direction setting.', 'error');
-    }
+/** Saves a change; changes that alter how the page is rendered reload the tab. */
+async function update(changes: Partial<Settings>, message: string, reload = true): Promise<void> {
+  try {
+    settings = { ...settings, ...changes };
+    render();
+    await saveSettings(changes);
+    if (reload) await reloadTab();
+    showStatus(message);
+  } catch (error) {
+    console.error(error);
+    showStatus('Could not save the setting.', 'error');
   }
 }
 
-// Initialize popup manager when script loads
-new PopupManager();
+async function checkSiteAccess(): Promise<void> {
+  // Firefox lets users withhold access to websites; Chrome grants it at install.
+  const granted = await ext.permissions.contains(ALL_SITES);
+  ui.grantAccess.hidden = granted;
+}
+
+function bindEvents(): void {
+  ui.enabled.addEventListener('change', () =>
+    update({ transliterationEnabled: ui.enabled.checked }, 'Transliteration switched.')
+  );
+  ui.perSite.addEventListener('change', () => {
+    if (!hostname) return;
+    const perSiteSettings = { ...settings.perSiteSettings, [hostname]: ui.perSite.checked };
+    void update({ perSiteSettings }, `Saved for ${hostname}.`);
+  });
+  ui.engine.addEventListener('change', () =>
+    update({ engine: ui.engine.value as Settings['engine'] }, 'Engine saved.')
+  );
+  ui.dialect.addEventListener('change', () =>
+    update({ dialect: ui.dialect.value as Settings['dialect'] }, 'Accent saved.')
+  );
+  ui.languageMode.addEventListener('change', () =>
+    update(
+      { languageCheckMode: ui.languageMode.value as Settings['languageCheckMode'] },
+      'Language detection saved.',
+      false
+    )
+  );
+  ui.reverse.addEventListener('change', () =>
+    update({ reverseMode: ui.reverse.checked }, 'Direction saved.')
+  );
+
+  ui.grantAccess.addEventListener('click', async () => {
+    const granted = await ext.permissions.request(ALL_SITES);
+    ui.grantAccess.hidden = granted;
+    if (granted) await reloadTab();
+  });
+  ui.refresh.addEventListener('click', () => reloadTab());
+  ui.force.addEventListener('click', async () => {
+    const tab = await activeTab();
+    if (tab?.id === undefined) return showStatus('No active tab.', 'error');
+    try {
+      await ext.tabs.sendMessage(tab.id, { action: 'forceTransliteration' });
+      showStatus('Transliterating this page…');
+    } catch {
+      showStatus('This page cannot be transliterated.', 'error');
+    }
+  });
+  ui.reset.addEventListener('click', async () => {
+    await resetSettings();
+    settings = await loadSettings();
+    render();
+    showStatus('Settings reset to defaults.');
+  });
+}
+
+async function init(): Promise<void> {
+  bindEvents();
+  const tab = await activeTab();
+  try {
+    hostname = tab?.url ? new URL(tab.url).hostname || null : null;
+  } catch {
+    hostname = null;
+  }
+  settings = await loadSettings();
+  render();
+  await checkSiteAccess();
+}
+
+init().catch(error => {
+  console.error(error);
+  showStatus('Could not load settings.', 'error');
+});
